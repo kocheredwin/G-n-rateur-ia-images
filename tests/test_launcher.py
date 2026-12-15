@@ -50,6 +50,7 @@ def test_resolve_home_priority_and_pointer(tmp_path, monkeypatch):
     monkeypatch.delenv("STUDIO_K2_INSTALL", raising=False)
     assert launcher.resolve_home(None) is None  # rien de choisi : il faudra demander
     target = tmp_path / "disque_d" / "StudioK2"
+    target.mkdir(parents=True)
     launcher.write_pointer(target)
     assert launcher.read_pointer() == target and launcher.resolve_home(None) == target
     assert launcher.resolve_home(str(tmp_path / "x")) == tmp_path / "x"
@@ -60,3 +61,17 @@ def test_resolve_home_priority_and_pointer(tmp_path, monkeypatch):
 def test_apply_env_keeps_caches_on_chosen_dir(tmp_path):
     env = launcher.apply_env(tmp_path / "StudioK2")
     assert env["HF_HOME"].startswith(str(tmp_path)) and env["UV_CACHE_DIR"].startswith(str(tmp_path)) and Path(env["TEMP"]).is_dir()
+
+
+def test_external_usb_never_recommended_and_stale_pointer_ignored(tmp_path, monkeypatch):
+    drives = [{"root": "C:\\", "free_gb": 5.9}, {"root": "D:\\", "free_gb": 233.0}, {"root": "E:\\", "free_gb": 943.0, "usb": True}]
+    assert launcher.recommend_drive(drives)["root"] == "D:\\"
+    assert launcher.recommend_drive([drives[2]]) is None
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "local"))
+    monkeypatch.delenv("STUDIO_K2_INSTALL", raising=False)
+    inst = tmp_path / "StudioK2"
+    inst.mkdir()
+    launcher.write_pointer(inst)
+    assert launcher.resolve_home(None) == inst
+    inst.rmdir()  # l'utilisateur supprime le dossier d'installation
+    assert launcher.read_pointer() is None and launcher.resolve_home(None) is None  # on redemande où installer

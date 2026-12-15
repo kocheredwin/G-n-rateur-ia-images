@@ -89,7 +89,8 @@ def read_pointer() -> Path | None:
         d = Path(json.loads(pointer_file().read_text("utf-8"))["dir"])
     except Exception:  # noqa: BLE001
         return None
-    return d if d.anchor and Path(d.anchor).exists() else None  # disque absent (clé USB débranchée…) : on redemande
+    # Dossier supprimé ou disque absent (disque externe débranché…) : le choix n'est plus valable, on redemande.
+    return d if d.anchor and Path(d.anchor).exists() and d.exists() else None
 
 
 def write_pointer(d: Path) -> None:
@@ -98,17 +99,41 @@ def write_pointer(d: Path) -> None:
     f.write_text(json.dumps({"dir": str(d)}), "utf-8")
 
 
+def usb_letters() -> set[str]:
+    """Lettres des disques branchés en USB (disques externes), via PowerShell. Ensemble vide si indisponible."""
+    if not WIN:
+        return set()
+    cmd = ("Get-Partition | Where-Object DriveLetter | ForEach-Object { $_.DriveLetter + ':' + (Get-Disk -Number $_.DiskNumber).BusType }")
+    try:
+        out = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", cmd], capture_output=True, text=True, timeout=15, creationflags=NO_WINDOW).stdout
+    except Exception:  # noqa: BLE001
+        return set()
+    return {line.split(":")[0].upper() for line in out.splitlines() if line.strip().upper().endswith(":USB")}
+
+
+def volume_label(root: str) -> str:
+    try:
+        import ctypes
+
+        buf = ctypes.create_unicode_buffer(261)
+        ctypes.windll.kernel32.GetVolumeInformationW(root, buf, 261, None, None, None, None, 0)
+        return buf.value
+    except Exception:  # noqa: BLE001
+        return ""
+
+
 def list_drives() -> list[dict]:
     """Disques fixes avec leur espace libre : [{'root': 'D:\\', 'free_gb': 233.0}]. Hors Windows : le dossier personnel."""
     out = []
     if WIN:
         import ctypes
 
+        usb = usb_letters()
         for letter in "CDEFGHIJKLMNOPQRSTUVWXYZ":
             root = f"{letter}:\\"
             try:
                 if os.path.exists(root) and ctypes.windll.kernel32.GetDriveTypeW(root) == 3:  # 3 = disque fixe
-                    out.append({"root": root, "free_gb": round(shutil.disk_usage(root).free / 1e9, 1)})
+                    out.append({"root": root, "free_gb": round(shutil.disk_usage(root).free / 1e9, 1), "label": volume_label(root), "usb": letter in usb})
             except OSError:
                 pass
     else:
@@ -117,7 +142,8 @@ def list_drives() -> list[dict]:
 
 
 def recommend_drive(drives: list[dict], need_gb: float = NEED_ENGINE_GB + max(NEED_MODELS_GB.values())) -> dict | None:
-    """Le disque conseillé : celui qui a le plus de place, en évitant C: quand un autre convient."""
+    """Le disque conseillé : celui qui a le plus de place, en évitant C: quand un autre convient. Jamais un disque externe (USB, lent)."""
+    drives = [d for d in drives if not d.get("usb")]
     ok = [d for d in drives if d["free_gb"] >= need_gb]
     others = [d for d in ok if not d["root"].upper().startswith("C:")]
     pool = others or ok or sorted(drives, key=lambda d: -d["free_gb"])
@@ -171,7 +197,9 @@ def choose_location(drives: list[dict]) -> Path | None:
     box.pack(fill="x", padx=16, pady=10)
     for d in drives:
         low = d["free_gb"] < total
-        text = f"Disque {d['root'][:2]}   {d['free_gb']:.0f} Go libres" + ("   (conseillé)" if rec and d is rec else "") + ("   (place juste)" if low else "")
+        name = f" « {d['label']} »" if d.get("label") else ""
+        text = (f"Disque {d['root'][:2]}{name}   {d['free_gb']:.0f} Go libres" + ("   (conseillé)" if rec and d is rec else "")
+                + ("   DISQUE EXTERNE USB : lent" if d.get("usb") else "") + ("   (place juste)" if low else ""))
         tk.Radiobutton(box, text=text, value=d["root"], variable=var, anchor="w", font=("Segoe UI", 10)).pack(fill="x", pady=2)
     row = tk.Frame(root)
     row.pack(fill="x", padx=16)
@@ -193,6 +221,10 @@ def choose_location(drives: list[dict]) -> Path | None:
         elif var.get():
             d = install_dir_for(var.get())
         else:
+            messagebox.showinfo("Studio K2", "Choisis d'abord un disque dans la liste.")
+            return
+        sel = next((x for x in drives if x["root"] == var.get()), None)
+        if sel and sel.get("usb") and not messagebox.askyesno("Studio K2", f"Le disque {sel['root'][:2]} est un disque externe USB : l'application et les modèles seront lents à charger, et rien ne marchera s'il est débranché.\n\nInstaller quand même ici ?"):
             return
         free = shutil.disk_usage(d.anchor or str(Path.home())).free / 1e9
         if free < NEED_ENGINE_GB + 3 and not messagebox.askyesno("Studio K2", f"Il ne reste que {free:.0f} Go sur ce disque : l'installation risque d'échouer. Continuer quand même ?"):
