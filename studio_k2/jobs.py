@@ -108,6 +108,9 @@ class JobManager:
                 raise JobError(f"LoRA introuvable : « {s['name']} ».")
             if meta.get("mock") and not engine.simulated:
                 raise JobError(f"« {s['name']} » est une LoRA de démonstration : elle ne fonctionne pas avec le vrai moteur. Entraîne-la de nouveau.")
+            base = meta.get("base")
+            if base and base != self.cfg.get("model.key") and not meta.get("mock"):
+                raise JobError(f"« {s['name']} » a été entraînée pour un autre modèle ({base}) : repasse sur ce modèle pour l'utiliser.")
             out.append({"name": meta["name"], "path": meta["path"], "weight": float(s.get("weight", 1.0)), "mock": meta.get("mock", False)})
         return out
 

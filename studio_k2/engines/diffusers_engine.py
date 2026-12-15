@@ -10,7 +10,7 @@ import threading
 
 from PIL import Image
 
-from ..config import PROFILES, Config
+from ..config import MODELS, PROFILES, Config
 from .base import Cancelled, Engine, EngineError, GenParams, Progress
 
 
@@ -66,13 +66,17 @@ class DiffusersEngine(Engine):
                     raise EngineError("Aucun modèle configuré : renseigne « model.id » ou « model.path » dans les réglages.")
                 prof = PROFILES[self.profile_key()]
                 kwargs = {"torch_dtype": getattr(torch, self.cfg.get("model.dtype", "bfloat16"), torch.bfloat16)}
-                qc = self._quant_config(torch, prof["quantize"])
+                quant = prof["quantize"] if self.cfg.get("model.quantize", "auto") == "auto" else self.cfg.get("model.quantize")
+                qc = self._quant_config(torch, quant)
                 if qc is not None:
                     kwargs["quantization_config"] = qc
                 pipe = DiffusionPipeline.from_pretrained(src, **kwargs)
-                if prof["offload"] == "sequential":
+                offload = prof["offload"]
+                if offload == "sequential" and MODELS.get(self.cfg.get("model.key"), {}).get("max_offload") == "model":
+                    offload = "model"  # modèle assez petit : le décharger par blocs serait inutilement lent
+                if offload == "sequential":
                     pipe.enable_sequential_cpu_offload()
-                elif prof["offload"] == "model":
+                elif offload == "model":
                     pipe.enable_model_cpu_offload()
                 else:
                     pipe.to("cuda")

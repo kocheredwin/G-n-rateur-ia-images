@@ -58,3 +58,15 @@ def test_ai_toolkit_config(tmp_path):
     assert p["trigger_word"] == "atom" and p["network"]["linear"] == 8 and p["model"]["arch"] == "demo"
     assert p["train"]["steps"] == 5  # fusion des réglages avancés
     json.dumps(conf)
+
+
+def test_profile_6_go_and_model_presets():
+    assert pick_profile(6.0) == "6" and pick_profile(5.9) == "6" and pick_profile(4.0) == "6" and pick_profile(8.0) == "8"
+    from studio_k2.config import MODELS, model_patch
+
+    k = Config(path=None, overrides={})  # défauts
+    assert k.get("model.key") == "krea2" and k.get("generation.quality.guidance") == 0.0 and k.get("model.train_id") == "krea/Krea-2-Raw"
+    p = model_patch("sdxl-fast")
+    assert p["model.dtype"] == "float16" and p["generation.draft.steps"] == 1
+    assert all(key in __import__("studio_k2.config", fromlist=["EDITABLE"]).EDITABLE for key in p)
+    assert set(MODELS) == {"krea2", "sdxl-fast"}

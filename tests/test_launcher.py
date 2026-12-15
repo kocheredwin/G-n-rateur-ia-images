@@ -34,3 +34,29 @@ def test_dry_run(tmp_path, monkeypatch, capsys):
     assert launcher.main(["--dry-run"]) == 0
     out = capsys.readouterr().out
     assert "installation nécessaire : True" in out and "PyTorch" in out
+
+
+def test_recommend_drive_avoids_c_when_d_fits():
+    drives = [{"root": "C:\\", "free_gb": 5.9}, {"root": "D:\\", "free_gb": 233.0}, {"root": "E:\\", "free_gb": 943.0}]
+    assert launcher.recommend_drive(drives)["root"] == "E:\\"
+    assert launcher.recommend_drive(drives[:2])["root"] == "D:\\"
+    assert launcher.recommend_drive([{"root": "C:\\", "free_gb": 300.0}, {"root": "D:\\", "free_gb": 10.0}])["root"] == "C:\\"
+    assert launcher.recommend_drive([]) is None
+    assert str(launcher.install_dir_for("D:\\")).endswith("StudioK2")
+
+
+def test_resolve_home_priority_and_pointer(tmp_path, monkeypatch):
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "local"))
+    monkeypatch.delenv("STUDIO_K2_INSTALL", raising=False)
+    assert launcher.resolve_home(None) is None  # rien de choisi : il faudra demander
+    target = tmp_path / "disque_d" / "StudioK2"
+    launcher.write_pointer(target)
+    assert launcher.read_pointer() == target and launcher.resolve_home(None) == target
+    assert launcher.resolve_home(str(tmp_path / "x")) == tmp_path / "x"
+    monkeypatch.setenv("STUDIO_K2_INSTALL", str(tmp_path / "env"))
+    assert launcher.resolve_home(None) == tmp_path / "env" / "StudioK2"
+
+
+def test_apply_env_keeps_caches_on_chosen_dir(tmp_path):
+    env = launcher.apply_env(tmp_path / "StudioK2")
+    assert env["HF_HOME"].startswith(str(tmp_path)) and env["UV_CACHE_DIR"].startswith(str(tmp_path)) and Path(env["TEMP"]).is_dir()

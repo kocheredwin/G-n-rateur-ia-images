@@ -1,5 +1,5 @@
 # Moteur IA (lourd) : installé après PyTorch (CUDA) par le lanceur
-diffusers>=0.34
+diffusers>=0.43  # Krea2Pipeline
 transformers>=4.45
 accelerate>=0.33
 safetensors>=0.4

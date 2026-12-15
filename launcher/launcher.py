@@ -1,6 +1,6 @@
 """Lanceur de Studio K2 (compilé en StudioK2.exe).
 
-Au premier démarrage il prépare tout dans %LOCALAPPDATA%\\StudioK2 :
+Au premier démarrage il demande sur quel disque installer (C: ou D:, espace libre affiché), puis prépare tout dans <disque>\\StudioK2 :
   1. copie le code de l'application ;
   2. télécharge « uv » (un gestionnaire Python léger) ;
   3. crée un environnement Python isolé (uv télécharge Python lui-même) ;
@@ -40,6 +40,141 @@ Log = Callable[[str], None]
 def home() -> Path:
     base = os.environ.get("STUDIO_K2_INSTALL") or os.environ.get("LOCALAPPDATA") or str(Path.home() / ".local" / "share")
     return Path(base) / APP
+
+
+# Espace estimé (en Go) : moteur (Python + PyTorch + diffusers, cache d'installation compris) et modèles téléchargés à la première génération.
+NEED_ENGINE_GB = 12
+NEED_MODELS_GB = {"Krea 2": 25, "SDXL rapide": 7}
+
+
+def pointer_file() -> Path:
+    base = os.environ.get("LOCALAPPDATA") or str(Path.home() / ".local" / "share")
+    return Path(base) / APP / "location.json"
+
+
+def read_pointer() -> Path | None:
+    """Dossier d'installation choisi lors d'un précédent lancement (petit fichier mémorisé, quelques octets)."""
+    try:
+        d = Path(json.loads(pointer_file().read_text("utf-8"))["dir"])
+    except Exception:  # noqa: BLE001
+        return None
+    return d if d.anchor and Path(d.anchor).exists() else None  # disque absent (clé USB débranchée…) : on redemande
+
+
+def write_pointer(d: Path) -> None:
+    f = pointer_file()
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(json.dumps({"dir": str(d)}), "utf-8")
+
+
+def list_drives() -> list[dict]:
+    """Disques fixes avec leur espace libre : [{'root': 'D:\\', 'free_gb': 233.0}]. Hors Windows : le dossier personnel."""
+    out = []
+    if WIN:
+        import ctypes
+
+        for letter in "CDEFGHIJKLMNOPQRSTUVWXYZ":
+            root = f"{letter}:\\"
+            try:
+                if os.path.exists(root) and ctypes.windll.kernel32.GetDriveTypeW(root) == 3:  # 3 = disque fixe
+                    out.append({"root": root, "free_gb": round(shutil.disk_usage(root).free / 1e9, 1)})
+            except OSError:
+                pass
+    else:
+        out.append({"root": str(Path.home()), "free_gb": round(shutil.disk_usage(Path.home()).free / 1e9, 1)})
+    return out
+
+
+def recommend_drive(drives: list[dict], need_gb: float = NEED_ENGINE_GB + max(NEED_MODELS_GB.values())) -> dict | None:
+    """Le disque conseillé : celui qui a le plus de place, en évitant C: quand un autre convient."""
+    ok = [d for d in drives if d["free_gb"] >= need_gb]
+    others = [d for d in ok if not d["root"].upper().startswith("C:")]
+    pool = others or ok or sorted(drives, key=lambda d: -d["free_gb"])
+    return max(pool, key=lambda d: d["free_gb"]) if pool else None
+
+
+def install_dir_for(root: str) -> Path:
+    return Path(root) / APP
+
+
+def resolve_home(install_dir: str | None) -> Path | None:
+    """Dossier d'installation sans rien demander : option --install-dir, variable STUDIO_K2_INSTALL, ou choix mémorisé. None = à demander."""
+    if install_dir:
+        return Path(install_dir)
+    if os.environ.get("STUDIO_K2_INSTALL"):
+        return home()
+    return read_pointer()
+
+
+def apply_env(h: Path) -> dict:
+    """Garde tout sur le disque choisi : cache de modèles Hugging Face, cache de uv, dossiers temporaires."""
+    env = {"HF_HOME": str(h / "models"), "UV_CACHE_DIR": str(h / "cache" / "uv"), "PIP_CACHE_DIR": str(h / "cache" / "pip"),
+           "TEMP": str(h / "tmp"), "TMP": str(h / "tmp"), "TMPDIR": str(h / "tmp")}
+    for v in env.values():
+        Path(v).mkdir(parents=True, exist_ok=True)
+    os.environ.update(env)
+    return env
+
+
+def choose_location(drives: list[dict]) -> Path | None:
+    """Fenêtre « Où installer Studio K2 ? ». Renvoie le dossier choisi, ou None si l'utilisateur annule."""
+    try:
+        import tkinter as tk
+        from tkinter import filedialog, messagebox
+    except Exception:  # noqa: BLE001
+        rec = recommend_drive(drives)
+        return install_dir_for(rec["root"]) if rec else None
+    root = tk.Tk()
+    root.title("Studio K2 : où l'installer ?")
+    root.geometry("600x470")
+    result: dict = {"dir": None}
+    rec = recommend_drive(drives)
+    var = tk.StringVar(value=rec["root"] if rec else "")
+    custom = tk.StringVar(value="")
+    total = NEED_ENGINE_GB + sum(NEED_MODELS_GB.values())
+    tk.Label(root, text="Sur quel disque installer Studio K2 ?", font=("Segoe UI", 12, "bold"), anchor="w").pack(fill="x", padx=16, pady=(16, 4))
+    tk.Label(root, justify="left", anchor="w", wraplength=560, fg="#444",
+             text=f"Prévois environ {NEED_ENGINE_GB} Go pour le moteur, puis {NEED_MODELS_GB['Krea 2']} Go pour Krea 2 et {NEED_MODELS_GB['SDXL rapide']} Go pour SDXL rapide "
+                  f"(téléchargés à la première génération) : {total} Go en tout. Tout reste dans le dossier choisi : rien n'est copié ailleurs.").pack(fill="x", padx=16)
+    box = tk.Frame(root)
+    box.pack(fill="x", padx=16, pady=10)
+    for d in drives:
+        low = d["free_gb"] < total
+        text = f"Disque {d['root'][:2]}   {d['free_gb']:.0f} Go libres" + ("   (conseillé)" if rec and d is rec else "") + ("   (place juste)" if low else "")
+        tk.Radiobutton(box, text=text, value=d["root"], variable=var, anchor="w", font=("Segoe UI", 10)).pack(fill="x", pady=2)
+    row = tk.Frame(root)
+    row.pack(fill="x", padx=16)
+
+    def browse() -> None:
+        p = filedialog.askdirectory(title="Choisir le dossier d'installation")
+        if p:
+            custom.set(str(Path(p) / APP))
+            var.set("custom")
+            lab.config(text="Dossier choisi : " + custom.get())
+
+    tk.Button(row, text="Autre dossier…", command=browse).pack(side="left")
+    lab = tk.Label(row, text="", anchor="w", fg="#444")
+    lab.pack(side="left", padx=8)
+
+    def ok() -> None:
+        if var.get() == "custom":
+            d = Path(custom.get())
+        elif var.get():
+            d = install_dir_for(var.get())
+        else:
+            return
+        free = shutil.disk_usage(d.anchor or str(Path.home())).free / 1e9
+        if free < NEED_ENGINE_GB + 3 and not messagebox.askyesno("Studio K2", f"Il ne reste que {free:.0f} Go sur ce disque : l'installation risque d'échouer. Continuer quand même ?"):
+            return
+        result["dir"] = d
+        root.destroy()
+
+    bar = tk.Frame(root)
+    bar.pack(side="bottom", fill="x", padx=16, pady=16)
+    tk.Button(bar, text="Annuler", command=root.destroy, width=12).pack(side="right", padx=(8, 0))
+    tk.Button(bar, text="Installer ici", command=ok, width=14, default="active").pack(side="right")
+    root.mainloop()
+    return result["dir"]
 
 
 def resource_dir() -> Path:
@@ -150,7 +285,7 @@ def engine_steps(res: Path, h: Path) -> list[Step]:
 
 
 def launch_app(h: Path) -> None:
-    env = {**os.environ, "STUDIO_K2_HOME": str(h), "PYTHONPATH": str(h / "app")}
+    env = {**os.environ, **apply_env(h), "STUDIO_K2_HOME": str(h), "PYTHONPATH": str(h / "app")}
     flags = (getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)) if WIN else 0
     subprocess.Popen([str(venv_python(h, gui=True)), "-m", "studio_k2"], cwd=str(h / "app"), env=env, creationflags=flags, close_fds=True)
 
@@ -243,9 +378,25 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--reinstall", action="store_true", help="refaire l'installation du moteur")
     ap.add_argument("--demo", action="store_true", help="ne pas installer le moteur IA (mode démonstration)")
     ap.add_argument("--dry-run", action="store_true", help="afficher ce qui serait fait")
+    ap.add_argument("--install-dir", help="dossier d'installation (sinon : choix mémorisé, ou fenêtre de choix du disque)")
+    ap.add_argument("--choose-location", action="store_true", help="choisir de nouveau le disque d'installation")
     a = ap.parse_args(argv)
-    res, h = resource_dir(), home()
-    h.mkdir(parents=True, exist_ok=True)
+    res = resource_dir()
+    h = None if a.choose_location else resolve_home(a.install_dir)
+    if h is None:
+        drives = list_drives()
+        if a.dry_run:
+            rec = recommend_drive(drives)
+            h = install_dir_for(rec["root"]) if rec else home()
+        else:
+            h = choose_location(drives)
+            if h is None:
+                print("Installation annulée.")
+                return 0
+            write_pointer(h)
+    if not a.dry_run:
+        h.mkdir(parents=True, exist_ok=True)
+        apply_env(h)
     hb = file_hash(res / "requirements.txt")
     he = file_hash(res / "requirements-engine.txt")
     st = {} if a.reinstall else load_state(h)

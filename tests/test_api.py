@@ -136,3 +136,31 @@ def test_lora_needs_images_and_unknown_lora(client):
     assert client.post("/api/lora/projects", json={"name": "x", "kind": "nimporte"}).status_code == 400
     j = wait(client, client.post("/api/generate", json={"prompt": "a", "loras": [{"name": "inconnue", "weight": 1}]}).json()["id"])
     assert j["status"] == "error" and "introuvable" in j["error"]
+
+
+def test_switch_model_and_lora_compatibility(client):
+    ms = client.get("/api/models").json()
+    assert [m["key"] for m in ms] == ["krea2", "sdxl-fast"] and ms[0]["active"]
+    assert client.post("/api/model", json={"key": "nope"}).status_code == 400
+    assert client.post("/api/model", json={"key": "sdxl-fast"}).status_code == 200
+    st = client.get("/api/settings").json()["values"]
+    assert st["model.key"] == "sdxl-fast" and st["model.id"] == "stabilityai/sdxl-turbo" and st["generation.draft.steps"] == 1
+    assert client.get("/api/status").json()["model"] == "SDXL rapide"
+    # une LoRA entraînée pour Krea 2 n'est pas utilisable avec SDXL
+    from studio_k2.lora.manager import LoraLibrary
+
+    lib = LoraLibrary(client.app.state.cfg.loras_dir)
+    (lib.dir / "kr.safetensors").write_bytes(b"x")
+    (lib.dir / "kr.json").write_text('{"base": "krea2", "trigger": "kr", "kind": "style"}')
+    l = [x for x in client.get("/api/loras").json() if x["name"] == "kr"][0]
+    assert l["compatible"] is False
+    j = client.post("/api/generate", json={"prompt": "a", "loras": [{"name": "kr", "weight": 1}]}).json()
+    import time
+    for _ in range(100):
+        j = client.get(f"/api/jobs/{j['id']}").json()
+        if j["status"] in ("done", "error"):
+            break
+        time.sleep(0.05)
+    assert j["status"] == "error" and "autre modèle" in j["error"]
+    client.post("/api/model", json={"key": "krea2"})
+    assert [x for x in client.get("/api/loras").json() if x["name"] == "kr"][0]["compatible"] is True

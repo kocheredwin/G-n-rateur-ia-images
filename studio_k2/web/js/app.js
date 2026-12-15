@@ -46,6 +46,7 @@ const guard=fn=>async(...a)=>{try{await fn(...a);}catch(e){toast(e.message);}};
 /* ---------- chargement ---------- */
 async function loadGallery(){const g=await api('/gallery?limit=200'+(S.q?'&q='+encodeURIComponent(S.q):'')+(S.favOnly?'&favorite=true':''));S.gallery=g.items;S.total=g.total;if(!S.sel||!S.gallery.find(x=>x.id===S.sel))S.sel=S.gallery[0]?S.gallery[0].id:null;}
 async function loadLoras(){S.loras=await api('/loras');for(const k of Object.keys(S.loraSel))if(!S.loras.find(l=>l.name===k))delete S.loraSel[k];}
+async function loadModels(){S.models=await api('/models');}
 async function loadStatus(){S.status=await api('/status');}
 async function loadSettings(){S.settings=await api('/settings');}
 
@@ -72,9 +73,13 @@ function finalize(r){const lo=(r.loras||[]).map(l=>({name:l.name,weight:l.weight
 function Seg(opts,val,on){const d=h('div',{class:'seg',role:'group'});opts.forEach(([v,l,i])=>d.append(h('button',{type:'button',class:v===val?'on':'','aria-pressed':v===val,onclick:()=>on(v)},i?ic(i,13):null,l)));return d;}
 const ModeSeg=()=>Seg([['draft','Brouillon','bolt'],['quality','Qualité','gem']],S.mode,v=>{S.mode=v;render();});
 const RatioChips=()=>h('div',{class:'chips'},Object.keys(RAT).map(k=>h('button',{type:'button',class:'chip'+(S.ratio===k?' on':''),'aria-pressed':S.ratio===k,onclick:()=>{S.ratio=k;render();}},k)));
+function ModelPick(){const ms=S.models||[];const act=ms.find(m=>m.active);
+ const sel=h('select',{class:'modelsel','aria-label':'Modèle',disabled:!!S.job||(S.status&&['busy','training'].includes(S.status.state)),onchange:guard(async e=>{const key=e.target.value;try{await api('/model',{json:{key}});}catch(err){e.target.value=(ms.find(m=>m.active)||{}).key;throw err;}
+  await Promise.all([loadModels(),loadSettings(),loadStatus(),loadLoras()]);S.steps='';S.guidance='';S.loraSel={};render();toast('Modèle : '+(S.models.find(m=>m.active)||{}).label+'. Chargement à la prochaine génération.');})},ms.map(m=>h('option',{value:m.key,selected:m.active},m.label)));
+ return h('div',{class:'col',style:'gap:6px'},sel,h('span',{class:'muted'},act?act.params:''),act?h('small',{class:'muted'},act.hint):null);}
 function LoraList(){if(!S.loras.length)return h('p',{class:'muted'},'Aucune LoRA pour l’instant. Entraîne-en une dans l’onglet LoRA.');
  const box=h('div',{class:'loras'});S.loras.forEach(l=>{const on=l.name in S.loraSel;
- box.append(h('div',{class:'lora'+(on?' on':'')},h('button',{type:'button',class:'lora-t','aria-pressed':on,onclick:()=>{if(on)delete S.loraSel[l.name];else{S.loraSel[l.name]=.8;const t=l.trigger;if(t&&!S.prompt.toLowerCase().includes(t.toLowerCase()))S.prompt=(t+', '+S.prompt).replace(/, $/,'');}render();}},h('span',{class:'dot'}),h('b',{},l.name),h('em',{},KIND[l.kind]||''),l.mock?h('em',{},'démo'):null),
+ box.append(h('div',{class:'lora'+(on?' on':'')+(l.compatible===false?' off':''),title:l.compatible===false?'Entraînée pour un autre modèle ('+l.base+')':''},h('button',{type:'button',class:'lora-t','aria-pressed':on,disabled:l.compatible===false,onclick:()=>{if(on)delete S.loraSel[l.name];else{S.loraSel[l.name]=.8;const t=l.trigger;if(t&&!S.prompt.toLowerCase().includes(t.toLowerCase()))S.prompt=(t+', '+S.prompt).replace(/, $/,'');}render();}},h('span',{class:'dot'}),h('b',{},l.name),h('em',{},KIND[l.kind]||''),l.mock?h('em',{},'démo'):null),
   on?h('span',{class:'w'},fr(S.loraSel[l.name],2)):null,
   on?h('input',{type:'range',min:0,max:1.5,step:.05,value:S.loraSel[l.name],'aria-label':'Poids '+l.name,oninput:e=>{S.loraSel[l.name]=+e.target.value;e.target.parentNode.querySelector('.w').textContent=fr(e.target.value,2);}}):null));});return box;}
 function PromptBox(rows=2){const ta=h('textarea',{class:'prompt',rows,placeholder:'Décris l’image… (Entrée pour générer, Maj+Entrée pour un retour à la ligne)','aria-label':'Prompt'});ta.value=S.prompt;ta.addEventListener('input',()=>S.prompt=ta.value);
@@ -226,7 +231,7 @@ function render(){const nav=[['create','Créer','create'],['edit','Retoucher','b
  if(S.screen==='create'){const ban=[];if(s&&s.simulated)ban.push(h('div',{class:'banner'},h('span',{},'Mode démonstration : aucun moteur IA n’est actif, les images sont des illustrations. Ouvre les réglages pour configurer le modèle.'),h('button',{class:'btn sm',type:'button',onclick:()=>{S.dlg=1;render();}},'Réglages')));
   if(s&&s.state==='error')ban.push(h('div',{class:'banner err'},h('span',{},s.error||'Erreur du moteur.')));
   mid=[h('div',{class:'canvasarea',style:'display:flex;flex-direction:column;gap:6px'},ban,h('div',{style:'flex:1;min-height:0'},Stage())),h('div',{class:'dock'},PromptBox(2),h('button',{class:'btn primary',style:'height:54px;padding:0 22px',type:'button',disabled:!!S.job,onclick:()=>generate()},ic('create',16),'Générer'))];
-  insp=[h('div',{class:'sect'},h('span',{class:'lbl'},'Modèle'),h('div',{class:'row'},h('span',{class:'badge'},s?s.model:'…'),h('span',{class:'muted'},s?s.params:''))),h('div',{class:'sect'},h('span',{class:'lbl'},'Mode'),ModeSeg()),h('div',{class:'sect'},h('span',{class:'lbl'},'Format'),RatioChips()),
+  insp=[h('div',{class:'sect'},h('span',{class:'lbl'},'Modèle'),ModelPick()),h('div',{class:'sect'},h('span',{class:'lbl'},'Mode'),ModeSeg()),h('div',{class:'sect'},h('span',{class:'lbl'},'Format'),RatioChips()),
    h('div',{class:'sect'},h('span',{class:'lbl'},'Nombre d’images'),Seg([[1,'1'],[2,'2'],[4,'4']],S.count,v=>{S.count=v;render();})),h('div',{class:'sect'},h('span',{class:'lbl'},'LoRA'),LoraList()),
    h('div',{class:'sect'},h('button',{class:'btn sm ghost',type:'button',onclick:()=>{S.showAdv=!S.showAdv;render();}},(S.showAdv?'▾ ':'▸ ')+'Réglages avancés'),S.showAdv?h('div',{class:'advanced'},
     h('label',{},'Seed (vide = aléatoire)',h('input',{type:'number',value:S.seed,oninput:e=>S.seed=e.target.value})),h('label',{},'Étapes (vide = automatique)',h('input',{type:'number',value:S.steps,oninput:e=>S.steps=e.target.value})),h('label',{},'Guidance (vide = automatique)',h('input',{type:'number',step:'0.1',value:S.guidance,oninput:e=>S.guidance=e.target.value})),
@@ -244,7 +249,7 @@ function render(){const nav=[['create','Créer','create'],['edit','Retoucher','b
 /* ---------- démarrage ---------- */
 (async function boot(){
  const app=h('div',{class:'app c1'},h('div',{class:'empty',style:'flex:1'},h('b',{},'Studio K2'),h('span',{},'Démarrage du moteur local…')));document.getElementById('app').append(app);
- try{await Promise.all([loadStatus(),loadSettings(),loadGallery(),loadLoras()]);S.projects=await api('/lora/projects');}catch(e){app.replaceChildren(h('div',{class:'empty',style:'flex:1'},h('b',{},'Le moteur local ne répond pas'),h('span',{},e.message)));return;}
+ try{await Promise.all([loadStatus(),loadSettings(),loadGallery(),loadLoras(),loadModels()]);S.projects=await api('/lora/projects');}catch(e){app.replaceChildren(h('div',{class:'empty',style:'flex:1'},h('b',{},'Le moteur local ne répond pas'),h('span',{},e.message)));return;}
  render();
  setInterval(async()=>{try{await loadStatus();refreshStatusBar();}catch{}},1500);
  setInterval(async()=>{if(S.screen==='lora'&&!S.wiz){try{S.projects=await api('/lora/projects');}catch{}}},4000);

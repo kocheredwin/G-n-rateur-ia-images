@@ -17,6 +17,7 @@ def home() -> Path:
 
 # Profils mémoire : le « Profil 16 Go » de la barre d'état en est un.
 PROFILES = {
+    "6": {"label": "6 Go", "vram": 6, "offload": "sequential", "quantize": "4bit", "max_side": 1024, "sec_per_step": 25.0},
     "8": {"label": "8 Go", "vram": 8, "offload": "sequential", "quantize": "4bit", "max_side": 1024, "sec_per_step": 6.0},
     "12": {"label": "12 Go", "vram": 12, "offload": "model", "quantize": "4bit", "max_side": 1280, "sec_per_step": 4.0},
     "16": {"label": "16 Go", "vram": 16, "offload": "model", "quantize": "8bit", "max_side": 1536, "sec_per_step": 2.5},
@@ -24,21 +25,54 @@ PROFILES = {
     "32": {"label": "32 Go", "vram": 32, "offload": "none", "quantize": "none", "max_side": 2048, "sec_per_step": 1.2},
 }
 
+# Modèles proposés dans le sélecteur. Krea 2 : Turbo (8 étapes, sans CFG) pour générer ; les LoRA
+# s'entraînent sur Krea-2-Raw puis s'appliquent sur Turbo (recommandation officielle de Krea).
+MODELS = {
+    "krea2": {
+        "label": "Krea 2", "params": "12 milliards de paramètres", "id": "krea/Krea-2-Turbo", "train_id": "krea/Krea-2-Raw",
+        "dtype": "bfloat16", "quantize": "auto", "long_side": 1024, "arch": "",
+        "quality": {"steps": 8, "guidance": 0.0}, "draft": {"steps": 4, "guidance": 0.0, "scale": 0.5},
+        "hint": "Qualité maximale. Sur une carte de 6 Go : très lent (plusieurs minutes par image).",
+    },
+    "sdxl-fast": {
+        "label": "SDXL rapide", "params": "SDXL Turbo, 1 à 4 étapes", "id": "stabilityai/sdxl-turbo", "train_id": "stabilityai/stable-diffusion-xl-base-1.0",
+        "dtype": "float16", "quantize": "none", "long_side": 768, "arch": "sdxl", "max_offload": "model",
+        "quality": {"steps": 4, "guidance": 0.0}, "draft": {"steps": 1, "guidance": 0.0, "scale": 0.5},
+        "hint": "Quelques secondes par image, tient dans 6 Go. Qualité inférieure à Krea 2.",
+    },
+}
+
+
+def model_patch(key: str) -> dict:
+    """Réglages plats à appliquer pour passer sur le modèle `key` (voir Config.update)."""
+    m = MODELS[key]
+    return {
+        "model.key": key, "model.id": m["id"], "model.train_id": m["train_id"], "model.path": "", "model.label": m["label"], "model.params": m["params"],
+        "model.dtype": m["dtype"], "model.quantize": m["quantize"], "model.long_side": m["long_side"], "trainer.arch": m["arch"],
+        "generation.quality.steps": m["quality"]["steps"], "generation.quality.guidance": m["quality"]["guidance"],
+        "generation.draft.steps": m["draft"]["steps"], "generation.draft.guidance": m["draft"]["guidance"], "generation.draft.scale": m["draft"]["scale"],
+    }
+
+
 DEFAULTS: dict = {
     "engine": "auto",  # auto | mock | diffusers
     "data_dir": "data",
     "loras_dir": "",  # vide = <data_dir>/loras
-    "profile": "auto",  # auto | 8 | 12 | 16 | 24 | 32
+    "profile": "auto",  # auto | 6 | 8 | 12 | 16 | 24 | 32
     "model": {
+        "key": "krea2",
         "id": "krea/Krea-2-Turbo",
+        "train_id": "krea/Krea-2-Raw",
         "path": "",
         "label": "Krea 2",
-        "params": "13 milliards de paramètres",
+        "params": "12 milliards de paramètres",
         "dtype": "bfloat16",
+        "quantize": "auto",  # auto = selon le profil mémoire ; none = jamais
+        "long_side": 1024,
     },
     "generation": {
-        "quality": {"steps": 8, "guidance": 1.0},
-        "draft": {"steps": 4, "guidance": 1.0, "scale": 0.5},
+        "quality": {"steps": 8, "guidance": 0.0},
+        "draft": {"steps": 4, "guidance": 0.0, "scale": 0.5},
     },
     "trainer": {"kind": "auto", "ai_toolkit_path": "", "command": "", "model_path": "", "arch": "", "extra": {}},
     "captioner": {"model": ""},
@@ -48,7 +82,7 @@ DEFAULTS: dict = {
 # Clés modifiables depuis l'interface (roue de réglages).
 EDITABLE = {
     "engine", "profile",
-    "model.id", "model.path", "model.label", "model.params", "model.dtype",
+    "model.key", "model.id", "model.train_id", "model.path", "model.label", "model.params", "model.dtype", "model.quantize", "model.long_side",
     "generation.quality.steps", "generation.quality.guidance",
     "generation.draft.steps", "generation.draft.guidance", "generation.draft.scale",
     "trainer.kind", "trainer.ai_toolkit_path", "trainer.command", "trainer.model_path", "trainer.arch",
@@ -91,7 +125,7 @@ def _unflatten(flat: dict) -> dict:
 def pick_profile(total_gb: float | None) -> str:
     if not total_gb:
         return "16"
-    best = "8"
+    best = "6"
     for key, p in PROFILES.items():
         if total_gb + 1.0 >= p["vram"]:
             best = key

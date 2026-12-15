@@ -43,3 +43,20 @@ python -m pytest -q tests
 - `studio_k2/app.py` API FastAPI · `jobs.py` file d'attente · `engines/` moteurs (démo, diffusers) · `lora/` atelier LoRA · `web/` interface · `desktop.py` fenêtre native
 - `launcher/launcher.py` lanceur compilé en `.exe` par `.github/workflows/build-exe.yml`
 - `design/maquettes-interface.html` : les 5 maquettes d'interface comparées (l'« Atelier » a été retenu)
+
+## Modèles, disque d'installation et petites cartes (6 Go)
+
+- **Choix du modèle** (onglet Créer, panneau de droite) : **Krea 2** (par défaut, Turbo : 8 étapes, sans CFG) ou **SDXL rapide** (SDXL Turbo, 1 à 4 étapes, tient dans 6 Go). Le changement recopie les bons réglages (étapes, guidance, précision, taille). Une LoRA est liée au modèle sur lequel elle a été entraînée : les autres sont grisées.
+- **LoRA Krea 2** : conformément à la recommandation officielle de Krea, l'entraînement se fait sur **Krea-2-Raw** et la LoRA s'applique ensuite sur **Turbo**.
+- **Choix du disque** : au premier lancement, StudioK2.exe affiche les disques et leur espace libre, conseille celui qui a le plus de place (en évitant C: s'il y en a un autre) et mémorise le choix. Moteur, cache des modèles Hugging Face (`models/`), cache de `uv` et fichiers temporaires restent dans le dossier choisi. Pour recommencer : `StudioK2.exe --choose-location` (ou `--install-dir D:\StudioK2`).
+- **Profil 6 Go** (détecté automatiquement) : décharge vers la RAM, Krea 2 en 4 bits. Fonctionne en principe grâce aux 64 Go de RAM, mais très lent ; SDXL rapide est le choix confortable sur une RTX 2060. Ferme les autres programmes qui utilisent la carte (DaVinci Resolve, Chrome) pendant la génération. **Non testé sur une vraie carte.**
+
+### Autres moteurs rapides repérés (recherche web, non intégrés)
+| Piste | Intérêt | Limites |
+|---|---|---|
+| FLUX.2 [klein] 4B (Apache 2.0) | 4 étapes, génération en environ 1 s sur carte récente | ~13 Go de VRAM officiels sans quantification ; LoRA : 12 à 24 Go |
+| Z-Image-Turbo (6B, Apache 2.0) | 8 étapes, la plus citée pour les cartes 6 à 8 Go (quantifiée) | fp16 sur RTX 20xx non confirmé |
+| SDXL Lightning / Hyper-SD / DMD2 | 1 à 4 étapes, LoRA SDXL nombreuses | qualité 1 étape inégale ; Hyper-SD ressort le mieux à 1 étape |
+| stable-diffusion.cpp (GGUF) | CUDA, **Vulkan** (AMD/Intel), Metal, SYCL : la seule piste « toutes cartes » | autre moteur (C++), à intégrer séparément |
+| Nunchaku / SVDQuant | FLUX 4 bits, 2 à 3× plus rapide, ~4 Go avec décharge | NVIDIA uniquement |
+| SANA 0.6B | très rapide | licence non commerciale |

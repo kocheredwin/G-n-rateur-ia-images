@@ -12,7 +12,7 @@ from PIL import Image
 from pydantic import BaseModel, Field
 
 from . import __version__, edit, gpu
-from .config import PROFILES, Config, pick_profile
+from .config import MODELS, PROFILES, Config, model_patch, pick_profile
 from .engines.base import Engine
 from .engines.mock import MockEngine
 from .jobs import JobManager
@@ -188,6 +188,22 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             rt.reset()
         return {"applied": applied, "values": cfg.public()}
 
+    @app.get("/api/models")
+    def list_models():
+        active = cfg.get("model.key")
+        return [{"key": k, "label": m["label"], "params": m["params"], "hint": m["hint"], "active": k == active} for k, m in MODELS.items()]
+
+    @app.post("/api/model")
+    def switch_model(body: dict):
+        key = body.get("key")
+        if key not in MODELS:
+            raise HTTPException(400, "Modèle inconnu.")
+        if jobs.current or trainer.running():
+            raise HTTPException(409, "Attends la fin de la génération ou de l'entraînement en cours.")
+        cfg.update(model_patch(key))
+        rt.reset()
+        return {"active": key, "label": MODELS[key]["label"]}
+
     # ---------------------------------------------------------------- génération
     def lora_dicts(items):
         return [i.model_dump() for i in items]
@@ -197,7 +213,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         w, h = req.width, req.height
         if not (w and h):
             a, b = RATIOS.get(req.ratio, (1, 1))
-            long = 1024
+            long = int(cfg.get("model.long_side") or 1024)
             w, h = (long, round(long * b / a)) if a >= b else (round(long * a / b), long)
         job = jobs.submit("generate", {**req.model_dump(exclude={"loras"}), "width": w, "height": h, "loras": lora_dicts(req.loras)})
         return job.public()
@@ -277,7 +293,8 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     # ---------------------------------------------------------------- LoRA installées
     @app.get("/api/loras")
     def list_loras():
-        return [{k: v for k, v in m.items() if k != "path"} for m in library.list()]
+        cur = cfg.get("model.key")
+        return [{**{k: v for k, v in m.items() if k != "path"}, "compatible": (not m.get("base")) or m.get("base") == cur or bool(m.get("mock"))} for m in library.list()]
 
     @app.patch("/api/loras/{name}")
     def patch_lora(name: str, body: dict):

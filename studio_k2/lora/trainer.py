@@ -91,8 +91,9 @@ def run_mock(ctx: TrainCtx) -> None:
 # -- ai-toolkit / commande -----------------------------------------------------------------------
 def build_ai_toolkit_config(ctx: TrainCtx) -> dict:
     p, s, cfg = ctx.project, ctx.settings, ctx.cfg
-    model_src = cfg.get("trainer.model_path") or cfg.get("model.path") or cfg.get("model.id")
-    model = {"name_or_path": model_src, "quantize": True}
+    model_src = cfg.get("trainer.model_path") or cfg.get("model.train_id") or cfg.get("model.path") or cfg.get("model.id")
+    sdxl = cfg.get("model.key") == "sdxl-fast"
+    model = {"name_or_path": model_src, "quantize": not sdxl}
     if cfg.get("trainer.arch"):
         model["arch"] = cfg.get("trainer.arch")
     process = {
@@ -104,9 +105,9 @@ def build_ai_toolkit_config(ctx: TrainCtx) -> dict:
         "save": {"dtype": "float16", "save_every": max(100, int(s["steps"]) // 4), "max_step_saves_to_keep": 2},
         "datasets": [{"folder_path": str(ctx.dataset), "caption_ext": "txt", "caption_dropout_rate": 0.05, "cache_latents_to_disk": True, "resolution": [int(s["resolution"])]}],
         "train": {"batch_size": int(s["batch"]), "steps": int(s["steps"]), "gradient_accumulation_steps": 1, "train_unet": True, "train_text_encoder": False,
-                  "gradient_checkpointing": True, "noise_scheduler": "flowmatch", "optimizer": "adamw8bit", "lr": s["lr_effective"], "dtype": "bf16"},
+                  "gradient_checkpointing": True, "noise_scheduler": "ddpm" if sdxl else "flowmatch", "optimizer": "adamw8bit", "lr": s["lr_effective"], "dtype": "fp16" if sdxl else "bf16"},
         "model": model,
-        "sample": {"sampler": "flowmatch", "sample_every": max(100, int(s["steps"]) // 5), "width": 768, "height": 768, "prompts": [s["sample_prompt"]], "seed": 42, "guidance_scale": 3.5, "sample_steps": 20},
+        "sample": {"sampler": "ddpm" if sdxl else "flowmatch", "sample_every": max(100, int(s["steps"]) // 5), "width": 768, "height": 768, "prompts": [s["sample_prompt"]], "seed": 42, "guidance_scale": 3.5, "sample_steps": 20},
     }
     extra = cfg.get("trainer.extra") or {}
     if isinstance(extra, dict):
@@ -224,7 +225,7 @@ class TrainerManager:
                 self.projects.set_train(pid, status="running", message="Entraînement en cours", total=int(settings["steps"]))
                 ctx = TrainCtx(proj, dataset, out_dir, settings, self.cfg, lambda **f: self.projects.set_train(pid, **f), ev.is_set, fast=self.cfg.fast)
                 {"mock": run_mock, "ai-toolkit": run_ai_toolkit, "command": run_command}[kind](ctx)
-                meta = {"trigger": proj["trigger"], "kind": proj["kind"], "project": pid, "steps": settings["steps"], "rank": settings["rank"]}
+                meta = {"trigger": proj["trigger"], "kind": proj["kind"], "project": pid, "base": self.cfg.get("model.key"), "steps": settings["steps"], "rank": settings["rank"]}
                 lora = self.library.install(proj["name"], ctx.result, meta, mock=(kind == "mock"))
                 if kind == "mock":
                     sd = out_dir / "samples"
