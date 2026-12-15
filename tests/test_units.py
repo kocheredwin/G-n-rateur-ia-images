@@ -70,3 +70,13 @@ def test_profile_6_go_and_model_presets():
     assert p["model.dtype"] == "float16" and p["generation.draft.steps"] == 1
     assert all(key in __import__("studio_k2.config", fromlist=["EDITABLE"]).EDITABLE for key in p)
     assert set(MODELS) == {"krea2", "sdxl-fast"}
+
+
+def test_hf_token_setting_and_friendly_gated_error(tmp_path):
+    from studio_k2.engines.diffusers_engine import friendly_error
+
+    c = Config(path=tmp_path / "c.json")
+    assert c.update({"hf.token": "hf_x"}) == ["hf.token"] and c.get("hf.token") == "hf_x"
+    msg = friendly_error(Exception("401 Client Error. Cannot access gated repo for url https://huggingface.co/krea/Krea-2-Turbo/..."), "krea/Krea-2-Turbo")
+    assert "Access Tokens" in msg and "SDXL rapide" in msg and "huggingface.co/krea/Krea-2-Turbo" in msg
+    assert friendly_error(Exception("boom"), "x") == "boom"

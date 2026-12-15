@@ -14,6 +14,22 @@ from ..config import MODELS, PROFILES, Config
 from .base import Cancelled, Engine, EngineError, GenParams, Progress
 
 
+def friendly_error(e: Exception, model: str) -> str:
+    """Traduit les erreurs fréquentes de téléchargement en consignes claires."""
+    t = str(e)
+    low = t.lower()
+    if "gated" in low or "restricted" in low or "401" in low or ("403" in low and "huggingface" in low):
+        return (f"Le modèle « {model} » est protégé par Hugging Face. Pour y accéder : "
+                "1) crée un compte gratuit sur huggingface.co ; "
+                f"2) ouvre huggingface.co/{model} et accepte les conditions d'utilisation ; "
+                "3) dans ton profil, Settings > Access Tokens, crée un jeton de type « Read » ; "
+                "4) colle-le dans Réglages > Hugging Face de Studio K2. "
+                "Ou choisis « SDXL rapide » dans l'onglet Créer, qui est ouvert à tous.")
+    if "no space left" in low or "errno 28" in low:
+        return "Plus de place sur le disque pendant le téléchargement du modèle. Libère de l'espace ou réinstalle sur un autre disque. Détail : " + t[:200]
+    return t
+
+
 class DiffusersEngine(Engine):
     name = "diffusers"
     simulated = False
@@ -70,6 +86,9 @@ class DiffusersEngine(Engine):
                 qc = self._quant_config(torch, quant)
                 if qc is not None:
                     kwargs["quantization_config"] = qc
+                token = self.cfg.get("hf.token") or None
+                if token:
+                    kwargs["token"] = token
                 pipe = DiffusionPipeline.from_pretrained(src, **kwargs)
                 offload = prof["offload"]
                 if offload == "sequential" and MODELS.get(self.cfg.get("model.key"), {}).get("max_offload") == "model":
@@ -85,8 +104,9 @@ class DiffusersEngine(Engine):
                 self._loaded_loras.clear()
                 self.state = "ready"
             except Exception as e:  # noqa: BLE001
-                self.state, self.error = "error", str(e)
-                raise EngineError(str(e)) from e
+                msg = friendly_error(e, str(self.cfg.get("model.path") or self.cfg.get("model.id")))
+                self.state, self.error = "error", msg
+                raise EngineError(msg) from e
 
     def unload(self) -> None:
         with self._lock:

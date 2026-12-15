@@ -76,6 +76,7 @@ DEFAULTS: dict = {
     },
     "trainer": {"kind": "auto", "ai_toolkit_path": "", "command": "", "model_path": "", "arch": "", "extra": {}},
     "captioner": {"model": ""},
+    "hf": {"token": ""},  # jeton Hugging Face (modèles protégés comme Krea 2) ; reste dans config.json sur ce PC
     "server": {"host": "127.0.0.1", "port": 7860},
 }
 
@@ -86,7 +87,7 @@ EDITABLE = {
     "generation.quality.steps", "generation.quality.guidance",
     "generation.draft.steps", "generation.draft.guidance", "generation.draft.scale",
     "trainer.kind", "trainer.ai_toolkit_path", "trainer.command", "trainer.model_path", "trainer.arch",
-    "captioner.model",
+    "captioner.model", "hf.token",
 }
 
 

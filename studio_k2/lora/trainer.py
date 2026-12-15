@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import random
 import re
 import shlex
@@ -119,7 +120,8 @@ def build_ai_toolkit_config(ctx: TrainCtx) -> dict:
 def _run_subprocess(ctx: TrainCtx, cmd: list[str], cwd: str | None, expected: Path, sample_dir: Path | None) -> None:
     ctx.update(message="Démarrage de l'entraînement…")
     try:
-        proc = subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
+        env = {**os.environ, **({"HF_TOKEN": ctx.cfg.get("hf.token")} if ctx.cfg.get("hf.token") else {})}
+        proc = subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace", env=env)
     except OSError as e:
         raise TrainError(f"Impossible de lancer l'entraînement : {e}") from e
     loss: list = []
