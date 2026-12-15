@@ -3,6 +3,7 @@ Si pywebview n'est pas disponible, ouvre le navigateur par défaut (mode de seco
 from __future__ import annotations
 
 import argparse
+import os
 import socket
 import sys
 import threading
@@ -23,7 +24,7 @@ def free_port() -> int:
 
 
 def start_server(cfg: Config, port: int) -> uvicorn.Server:
-    server = uvicorn.Server(uvicorn.Config(create_app(cfg), host="127.0.0.1", port=port, log_level="warning"))
+    server = uvicorn.Server(uvicorn.Config(create_app(cfg), host="127.0.0.1", port=port, log_level="warning", log_config=None))
     threading.Thread(target=server.run, daemon=True, name="uvicorn").start()
     for _ in range(200):
         try:
@@ -37,13 +38,21 @@ def start_server(cfg: Config, port: int) -> uvicorn.Server:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="studio-k2")
     ap.add_argument("--browser", action="store_true", help="ouvrir dans le navigateur au lieu d'une fenêtre")
-    ap.add_argument("--port", type=int, default=0)
+    ap.add_argument("--port", type=int, default=int(os.environ.get("STUDIO_K2_PORT") or 0))
+    ap.add_argument("--headless", action="store_true", help="serveur seul, sans fenêtre ni navigateur (tests)")
     args = ap.parse_args(argv)
+    for name in ("stdout", "stderr"):  # pythonw (pas de console) : sys.stdout vaut None
+        if getattr(sys, name) is None:
+            setattr(sys, name, open(os.devnull, "w", encoding="utf-8"))  # noqa: SIM115
+    headless = args.headless or os.environ.get("STUDIO_K2_NOGUI") == "1"
     cfg = Config()
     port = args.port or free_port()
     server = start_server(cfg, port)
     url = f"http://127.0.0.1:{port}"
     try:
+        if headless:
+            while True:
+                time.sleep(1)
         if not args.browser:
             try:
                 import webview  # type: ignore

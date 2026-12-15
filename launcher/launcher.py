@@ -47,6 +47,37 @@ NEED_ENGINE_GB = 12
 NEED_MODELS_GB = {"Krea 2": 25, "SDXL rapide": 7}
 
 
+def log_file() -> Path:
+    return pointer_file().parent / "launcher.log"
+
+
+def flog(msg: str) -> None:
+    """Journal du lanceur (le .exe n'a pas de console : c'est la seule trace en cas de souci)."""
+    try:
+        f = log_file()
+        f.parent.mkdir(parents=True, exist_ok=True)
+        import time
+
+        with f.open("a", encoding="utf-8") as fh:
+            fh.write(time.strftime("%Y-%m-%d %H:%M:%S ") + msg.rstrip() + "\n")
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def show_error(msg: str) -> None:
+    """Boîte de dialogue Windows native (marche même si tkinter est cassé)."""
+    flog("ERREUR : " + msg)
+    if WIN and os.environ.get("STUDIO_K2_NOGUI") != "1":
+        try:
+            import ctypes
+
+            ctypes.windll.user32.MessageBoxW(0, msg, "Studio K2", 0x10)
+            return
+        except Exception:  # noqa: BLE001
+            pass
+    print(msg, file=sys.stderr)
+
+
 def pointer_file() -> Path:
     base = os.environ.get("LOCALAPPDATA") or str(Path.home() / ".local" / "share")
     return Path(base) / APP / "location.json"
@@ -287,7 +318,17 @@ def engine_steps(res: Path, h: Path) -> list[Step]:
 def launch_app(h: Path) -> None:
     env = {**os.environ, **apply_env(h), "STUDIO_K2_HOME": str(h), "PYTHONPATH": str(h / "app")}
     flags = (getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)) if WIN else 0
-    subprocess.Popen([str(venv_python(h, gui=True)), "-m", "studio_k2"], cwd=str(h / "app"), env=env, creationflags=flags, close_fds=True)
+    logf = open(h / "app.log", "w", encoding="utf-8", errors="replace")  # noqa: SIM115 - gardé ouvert par le processus fils
+    flog(f"Lancement de l'application : {venv_python(h, gui=True)}")
+    proc = subprocess.Popen([str(venv_python(h, gui=True)), "-m", "studio_k2"], cwd=str(h / "app"), env=env, creationflags=flags, close_fds=True,
+                            stdout=logf, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+    try:
+        proc.wait(timeout=10)  # une application qui tourne ne se termine pas : si c'est le cas, elle a planté
+    except subprocess.TimeoutExpired:
+        return
+    logf.flush()
+    tail = (h / "app.log").read_text("utf-8", errors="replace")[-1500:].strip()
+    show_error(f"Studio K2 s'est arrêté juste après son démarrage (code {proc.returncode}).\n\n{tail or 'Aucun message.'}\n\nJournal : {h / 'app.log'}")
 
 
 # ---------------------------------------------------------------------------------------------
@@ -349,6 +390,7 @@ class ProgressUI:
 
 def install(res: Path, h: Path, st: dict, hb: str, he: str, want_engine: bool, ui: ProgressUI | None) -> None:
     def log(s: str) -> None:
+        flog(s)
         (ui.log(s) if ui and ui.root else print(s, flush=True))
 
     def title(s: str) -> None:
@@ -389,7 +431,14 @@ def main(argv: list[str] | None = None) -> int:
             rec = recommend_drive(drives)
             h = install_dir_for(rec["root"]) if rec else home()
         else:
-            h = choose_location(drives)
+            flog(f"Disques détectés : {drives}")
+            try:
+                h = choose_location(drives)
+            except Exception as e:  # noqa: BLE001 - fenêtre impossible : on prend le disque conseillé plutôt que d'échouer
+                flog(f"Fenêtre de choix du disque impossible ({e!r}) : disque conseillé utilisé.")
+                rec = recommend_drive(drives)
+                h = install_dir_for(rec["root"]) if rec else home()
+            flog(f"Dossier choisi : {h}")
             if h is None:
                 print("Installation annulée.")
                 return 0
@@ -402,6 +451,7 @@ def main(argv: list[str] | None = None) -> int:
     st = {} if a.reinstall else load_state(h)
     if a.reinstall:
         st = {k: v for k, v in load_state(h).items() if k not in ("engine", "engine_skipped", "engine_error")}
+    flog(f"Dossier d'installation : {h}")
     need = st.get("base") != hb or (not a.demo and st.get("engine") != he and st.get("engine_skipped") != he)
     if a.dry_run:
         print("Dossier :", h, "| installation nécessaire :", need)
@@ -429,17 +479,7 @@ def main(argv: list[str] | None = None) -> int:
             ui.root.mainloop()
         t.join()
         if err:
-            msg = f"L'installation a échoué : {err[0]}"
-            if ui.root:
-                try:
-                    from tkinter import Tk, messagebox
-
-                    r = Tk()
-                    r.withdraw()
-                    messagebox.showerror("Studio K2", msg)
-                except Exception:  # noqa: BLE001
-                    pass
-            print(msg, file=sys.stderr)
+            show_error(f"L'installation a échoué : {err[0]}\n\nJournal : {log_file()}")
             return 1
         if st.get("engine_skipped") == he and st.get("engine") != he and ui.root:
             try:
@@ -454,5 +494,23 @@ def main(argv: list[str] | None = None) -> int:
     return 0
 
 
+def safe_main() -> int:
+    for name in ("stdout", "stderr"):  # exe sans console : sys.stdout vaut None
+        if getattr(sys, name) is None:
+            setattr(sys, name, open(os.devnull, "w", encoding="utf-8"))  # noqa: SIM115
+    flog(f"--- Démarrage {APP} {VERSION} : {sys.argv[1:]}")
+    try:
+        return main()
+    except SystemExit:
+        raise
+    except BaseException:  # noqa: BLE001
+        import traceback
+
+        tb = traceback.format_exc()
+        flog(tb)
+        show_error(f"Studio K2 n'a pas pu démarrer.\n\n{tb[-1500:]}\n\nJournal : {log_file()}")
+        return 1
+
+
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(safe_main())

@@ -37,6 +37,22 @@ jobs:
           $env:STUDIO_K2_INSTALL = "$env:RUNNER_TEMP\k2"
           & "dist\StudioK2.exe" --dry-run | Tee-Object -Variable out
           if (-not ($out -match "installation n.{1,3}cessaire : True")) { throw "Le lanceur n'a pas répondu comme prévu" }
+      - name: Premier lancement réel (installation complète en mode démo, sans fenêtre)
+        shell: pwsh
+        run: |
+          $env:STUDIO_K2_NOGUI = "1"
+          $env:STUDIO_K2_PORT = "7871"
+          $d = "$env:RUNNER_TEMP\k2full\StudioK2"
+          Start-Process -FilePath "dist\StudioK2.exe" -ArgumentList "--demo","--install-dir","`"$d`"" -Wait
+          $ok = $false
+          foreach ($i in 1..30) {
+            try { $r = Invoke-RestMethod "http://127.0.0.1:7871/api/status" -TimeoutSec 2; $ok = $true; break } catch { Start-Sleep 2 }
+          }
+          Write-Host "--- journal du lanceur"; Get-Content "$env:LOCALAPPDATA\StudioK2\launcher.log" -ErrorAction SilentlyContinue
+          Write-Host "--- journal de l'application"; Get-Content "$d\app.log" -ErrorAction SilentlyContinue
+          if (-not $ok) { throw "L'application installée ne répond pas" }
+          Write-Host "Application démarrée : état =" $r.state "moteur =" $r.engine
+          Get-Process pythonw -ErrorAction SilentlyContinue | Stop-Process -Force
       - uses: actions/upload-artifact@v4
         with:
           name: StudioK2-windows
