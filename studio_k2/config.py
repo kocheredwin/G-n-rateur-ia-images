@@ -9,6 +9,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 
+
+def home() -> Path:
+    """Dossier des données utilisateur (config, images, LoRA). Surchargeable avec STUDIO_K2_HOME."""
+    h = os.environ.get("STUDIO_K2_HOME")
+    return Path(h) if h else ROOT
+
 # Profils mémoire : le « Profil 16 Go » de la barre d'état en est un.
 PROFILES = {
     "8": {"label": "8 Go", "vram": 8, "offload": "sequential", "quantize": "4bit", "max_side": 1024, "sec_per_step": 6.0},
@@ -94,7 +100,7 @@ def pick_profile(total_gb: float | None) -> str:
 
 class Config:
     def __init__(self, path: Path | None = None, overrides: dict | None = None):
-        self.path = Path(path) if path else ROOT / "config.json"
+        self.path = Path(path) if path else home() / "config.json"
         self._lock = threading.Lock()
         self.user: dict = {}
         if self.path.exists():
@@ -125,7 +131,7 @@ class Config:
     @property
     def data_dir(self) -> Path:
         p = Path(self.data["data_dir"])
-        p = p if p.is_absolute() else ROOT / p
+        p = p if p.is_absolute() else home() / p
         p.mkdir(parents=True, exist_ok=True)
         return p
 
@@ -133,7 +139,7 @@ class Config:
     def loras_dir(self) -> Path:
         v = self.data.get("loras_dir")
         p = Path(v) if v else self.data_dir / "loras"
-        p = p if p.is_absolute() else ROOT / p
+        p = p if p.is_absolute() else home() / p
         p.mkdir(parents=True, exist_ok=True)
         return p
 

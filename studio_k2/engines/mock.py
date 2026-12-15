@@ -26,7 +26,7 @@ def _color(rnd: random.Random, s=(0.45, 0.8), v=(0.35, 0.85)) -> tuple[int, int,
     return int(r * 255), int(g * 255), int(b * 255)
 
 
-def render(prompt: str, seed: int, w: int, h: int, loras=(), label: str = "DÉMO") -> Image.Image:
+def render(prompt: str, seed: int, w: int, h: int, loras=(), label: str = "DEMO") -> Image.Image:
     rnd = _seeded(prompt, seed)
     c1, c2 = _color(rnd), _color(rnd)
     grad = Image.linear_gradient("L").rotate(rnd.choice([0, 90, 45, 135]), expand=False).resize((w, h))
@@ -56,7 +56,7 @@ def render(prompt: str, seed: int, w: int, h: int, loras=(), label: str = "DÉMO
     d.rectangle((0, h - band, w, h), fill=(0, 0, 0, 120))
     for i, ln in enumerate(lines):
         d.text((14, h - band + 8 + i * lh), ln, fill=(255, 255, 255, 235), font=font)
-    d.text((14, h - lh - 8), f"{label} · seed {seed}", fill=(255, 255, 255, 150), font=font)
+    d.text((14, h - lh - 8), f"{label} - seed {seed}", fill=(255, 255, 255, 150), font=font)
     return img
 
 
@@ -73,7 +73,7 @@ class MockEngine(Engine):
         for i in range(steps):
             time.sleep(per)
             progress(i + 1, steps)
-        gen = render(p.prompt, p.seed, p.width, p.height, p.loras, "DÉMO" + (" · brouillon" if p.draft else ""))
+        gen = render(p.prompt, p.seed, p.width, p.height, p.loras, "DEMO" + (" - brouillon" if p.draft else ""))
         if p.init_image is not None:
             base = p.init_image.convert("RGB").resize(gen.size, Image.LANCZOS)
             if p.mask is not None:

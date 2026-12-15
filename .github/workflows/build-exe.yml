@@ -1,0 +1,49 @@
+name: Compiler StudioK2.exe
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+    branches: ["**"]
+    paths:
+      - "launcher/**"
+      - "studio_k2/**"
+      - "requirements*.txt"
+      - ".github/workflows/build-exe.yml"
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Outils de compilation
+        run: python -m pip install --upgrade pip pyinstaller pillow
+      - name: Icône
+        run: python launcher/make_icon.py
+      - name: Compiler le lanceur
+        run: >
+          pyinstaller --noconfirm --onefile --windowed --name StudioK2
+          --icon launcher/icon.ico
+          --add-data "studio_k2;studio_k2"
+          --add-data "requirements.txt;."
+          --add-data "requirements-engine.txt;."
+          launcher/launcher.py
+      - name: Vérifier que le lanceur démarre (sans rien installer)
+        shell: pwsh
+        run: |
+          $env:STUDIO_K2_INSTALL = "$env:RUNNER_TEMP\k2"
+          & "dist\StudioK2.exe" --dry-run | Tee-Object -Variable out
+          if (-not ($out -match "installation nécessaire")) { throw "Le lanceur n'a pas répondu comme prévu" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: StudioK2-windows
+          path: dist/StudioK2.exe
+          if-no-files-found: error
+      - name: Publier une version
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/StudioK2.exe
